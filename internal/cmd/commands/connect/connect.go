@@ -506,6 +506,10 @@ func (c *Command) Run(args []string) (retCode int) {
 	if listenAddr.IsValid() {
 		apiProxyOpts = append(apiProxyOpts, apiproxy.WithListenAddrPort(listenAddr))
 	}
+	if c.sessInfo.Type == "udp" {
+		apiProxyOpts = append(apiProxyOpts, apiproxy.WithUDP(true))
+	}
+
 	clientProxy, err = apiproxy.New(
 		c.proxyCtx,
 		authzString,

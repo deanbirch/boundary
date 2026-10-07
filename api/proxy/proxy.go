@@ -56,6 +56,7 @@ type ClientProxy struct {
 	started               *atomic.Bool
 	skipSessionTeardown   bool
 	closeReason           *atomic.Value
+	udp                   bool
 }
 
 // New creates a new client proxy. The given context should be cancelable; once
@@ -105,10 +106,14 @@ func New(ctx context.Context, authzToken string, opt ...Option) (*ClientProxy, e
 		skipSessionTeardown:   opts.WithSkipSessionTeardown,
 		apiClient:             opts.withApiClient,
 		closeReason:           new(atomic.Value),
+		udp:                   opts.WithUDP,
 	}
 
 	if opts.WithListener != nil {
 		p.listener.Store(opts.WithListener)
+	}
+	if opts.WithUDP {
+		p.udp = true
 	}
 
 	p.tofuToken, err = base62.Random(20)
@@ -183,6 +188,10 @@ func (p *ClientProxy) Start(opt ...Option) (retErr error) {
 	}
 	if !p.started.CompareAndSwap(false, true) {
 		return errors.New("proxy was already started")
+	}
+
+	if opts.WithUDP {
+		return p.StartUDP(opts)
 	}
 
 	defer p.cancel()
@@ -437,6 +446,9 @@ func (p *ClientProxy) setCloseReason(reason string) {
 // EXPERIMENTAL: While this API is not expected to change, it is new and
 // feedback from users may necessitate changes.
 func (p *ClientProxy) ListenerAddress(ctx context.Context) string {
+	if p.udp {
+		return p.ListenerAddressUDP(ctx)
+	}
 	switch {
 	case p.cachedListenerAddress.Load() != "":
 		return p.cachedListenerAddress.Load()
@@ -488,4 +500,100 @@ func (p *ClientProxy) SessionExpiration() time.Time {
 // feedback from users may necessitate changes.
 func (p *ClientProxy) ConnectionsLeft() int32 {
 	return p.connectionsLeft.Load()
+}
+
+// UDP handles differently, so Start defers to this method for UDP
+func (p *ClientProxy) StartUDP(opts *Options) (retErr error) {
+	defer p.cancel()
+
+	if p.listener.Load() == nil {
+		var err error
+		ln, err := net.ListenUDP("udp", &net.UDPAddr{
+			IP:   p.listenAddrPort.Addr().AsSlice(),
+			Port: int(p.listenAddrPort.Port()),
+		})
+		if err != nil {
+			return fmt.Errorf("unable to start listening: %w", err)
+		}
+		p.listener.Store(ln)
+	}
+
+	p.connWg.Add(1)
+	go func() {
+		defer p.connWg.Done()
+		con := p.listener.Load().(*net.UDPConn)
+		wsConn, err := p.getWsConn(p.ctx)
+		if err != nil {
+			fmt.Errorf("error from getWsConn: %w", err)
+			// No reason to think we can successfully handle the next
+			// connection that comes our way, so cancel the proxy
+			p.cancel()
+			return
+		}
+		if err := p.runUdpProxyV1(wsConn, con, opts); err != nil {
+			fmt.Errorf("error from runUdpProxyV1: %w", err)
+			// No reason to think we can successfully handle the next
+			// connection that comes our way, so cancel the proxy
+			p.cancel()
+			return
+		}
+	}()
+
+	p.connWg.Add(1)
+	go func() {
+		defer p.connWg.Done()
+		con := p.listener.Load().(*net.UDPConn)
+		defer con.Close()
+		for {
+			// Listen for close context
+			select {
+			case <-p.ctx.Done():
+				// Ctrl+C
+				if err := context.Cause(p.ctx); !errors.Is(err, context.Canceled) {
+					p.setCloseReason(err.Error())
+				}
+				return
+			}
+		}
+	}()
+
+	p.connWg.Wait()
+	return p.CloseUDP()
+}
+
+func (p *ClientProxy) CloseUDP() error {
+	con := p.listener.Load().(*net.UDPConn)
+	con.Close()
+	return nil
+}
+
+func (p *ClientProxy) ListenerAddressUDP(ctx context.Context) string {
+	switch {
+	case p.cachedListenerAddress.Load() != "":
+		return p.cachedListenerAddress.Load()
+	case p.listener.Load() != nil:
+		con := p.listener.Load().(*net.UDPConn)
+		addr := (con).LocalAddr().String()
+		p.cachedListenerAddress.Store(addr)
+		return addr
+	case ctx == nil:
+		return ""
+	}
+	timer := time.NewTimer(0)
+	for {
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ""
+		case <-timer.C:
+			if p.listener.Load() != nil {
+				timer.Stop()
+				con := p.listener.Load().(*net.UDPConn)
+				addr := (con).LocalAddr().String()
+				p.cachedListenerAddress.Store(addr)
+				return addr
+			}
+			timer.Reset(10 * time.Millisecond)
+		}
+	}
 }

@@ -116,7 +116,9 @@ const (
 
 	// TcpTargetPrefix is the prefix for TCP targets
 	TcpTargetPrefix = "ttcp"
-	// SshTargetPrefix is the prefix for TCP targets
+	// UdpTargetPrefix is the prefix for UDP targets
+	UdpTargetPrefix = "tudp"
+	// SshTargetPrefix is the prefix for SSH targets
 	SshTargetPrefix = "tssh"
 	// RdpTargetPrefix is the prefix for RDP targets
 	RdpTargetPrefix = "trdp"
@@ -325,6 +327,10 @@ var prefixToResourceType = map[string]ResourceInfo{
 	},
 
 	TcpTargetPrefix: {
+		Type:    resource.Target,
+		Subtype: UnknownSubtype,
+	},
+	UdpTargetPrefix: {
 		Type:    resource.Target,
 		Subtype: UnknownSubtype,
 	},

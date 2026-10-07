@@ -1121,6 +1121,15 @@ var inputStructs = []*structInfo{
 		},
 	},
 	{
+		inProto:        &targets.UdpTargetAttributes{},
+		outFile:        "targets/udp_target_attributes.gen.go",
+		subtypeName:    "UdpTarget",
+		parentTypeName: "Target",
+		templates: []*template.Template{
+			mapstructureConversionTemplate,
+		},
+	},
+	{
 		inProto:        &targets.SshTargetAttributes{},
 		outFile:        "targets/ssh_target_attributes.gen.go",
 		subtypeName:    "SshTarget",

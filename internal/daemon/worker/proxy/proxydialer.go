@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"net/url"
 	"sync/atomic"
+	"slices"
 
 	"github.com/hashicorp/boundary/internal/errors"
 	"github.com/miekg/dns"
@@ -22,9 +23,15 @@ var GetEndpointDialer = directDialer
 
 // directDialer returns a ProxyDialer which tcp dials directly to the provided
 // endpoint.
-func directDialer(ctx context.Context, endpoint string, _ string, _ proto.Message, _ interface{}, opt ...Option) (*ProxyDialer, error) {
+func directDialer(ctx context.Context, endpoint *url.URL, _ string, _ proto.Message, _ interface{}, opt ...Option) (*ProxyDialer, error) {
 	const op = "proxy.directDialer"
-	if len(endpoint) == 0 {
+	endpointHost := endpoint.Host
+	scheme := endpoint.Scheme
+	if !slices.Contains([]string{"tcp","udp"}, scheme) {
+		// Scheme not in tcp or udp, coerce back to tcp
+		scheme = "tcp"
+	}
+	if len(endpointHost) == 0 {
 		return nil, errors.New(ctx, errors.InvalidParameter, op, "endpoint is empty")
 	}
 	opts := GetOpts(opt...)
@@ -36,7 +43,7 @@ func directDialer(ctx context.Context, endpoint string, _ string, _ proto.Messag
 
 	d, err := NewProxyDialer(ctx, func(dialerOpt ...Option) (net.Conn, error) {
 		if dnsServer != "" {
-			host, port, err := net.SplitHostPort(endpoint)
+			host, port, err := net.SplitHostPort(endpointHost)
 			if err != nil {
 				return nil, errors.Wrap(ctx, err, op, errors.WithMsg("error splitting host/port"))
 			}
@@ -69,7 +76,7 @@ func directDialer(ctx context.Context, endpoint string, _ string, _ proto.Messag
 					if !ok {
 						continue
 					}
-					endpoint = net.JoinHostPort(ans.A.String(), port)
+					endpointHost = net.JoinHostPort(ans.A.String(), port)
 					found = true
 					break
 				}
@@ -78,7 +85,7 @@ func directDialer(ctx context.Context, endpoint string, _ string, _ proto.Messag
 				}
 			}
 		}
-		remoteConn, err := net.Dial("tcp", endpoint)
+		remoteConn, err := net.Dial(scheme, endpointHost)
 		if err != nil {
 			return nil, errors.Wrap(ctx, err, op)
 		}
@@ -158,6 +165,11 @@ func (d *ProxyDialer) Dial(ctx context.Context, opt ...Option) (net.Conn, error)
 	switch v := c.(type) {
 	case *net.TCPConn:
 		addr := v.RemoteAddr().(*net.TCPAddr)
+		ip := addr.IP.String()
+		port := uint32(addr.Port)
+		d.latestAddr.Store(&proxyAddr{ip: ip, port: port})
+	case *net.UDPConn:
+		addr := v.RemoteAddr().(*net.UDPAddr)
 		ip := addr.IP.String()
 		port := uint32(addr.Port)
 		d.latestAddr.Store(&proxyAddr{ip: ip, port: port})

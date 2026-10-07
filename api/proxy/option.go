@@ -40,6 +40,7 @@ type Options struct {
 	withSessionTeardownTimeout   time.Duration
 	withApiClient                *api.Client
 	withInactivityTimeout        time.Duration
+	WithUDP                      bool
 }
 
 // Option is a function that takes in an options struct and sets values or
@@ -129,6 +130,14 @@ func WithSkipSessionTeardown(with bool) Option {
 func WithSessionTeardownTimeout(with time.Duration) Option {
 	return func(o *Options) error {
 		o.withSessionTeardownTimeout = with
+		return nil
+	}
+}
+
+// WithUDP switches to listening to UDP packets
+func WithUDP(with bool) Option {
+	return func(o *Options) error {
+		o.WithUDP = with
 		return nil
 	}
 }
